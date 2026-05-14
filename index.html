@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>咖啡烘焙歷史紀錄</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#0f0f17;color:#eee;font-family:sans-serif;padding:1rem;max-width:800px;margin:0 auto}
+  h1{font-size:1.1rem;color:#aaa;margin-bottom:1rem;text-align:center}
+  .section{background:#1a1a2e;border-radius:10px;padding:1rem;margin-bottom:1rem}
+  .section-title{font-size:.75rem;color:#555;margin-bottom:.75rem;font-weight:bold;letter-spacing:.05em}
+  .roast-list{display:flex;flex-direction:column;gap:.4rem}
+  .roast-item{display:flex;align-items:center;gap:.5rem;padding:.5rem .75rem;
+              border-radius:8px;border:1px solid #2a2a3e;background:#111120;
+              cursor:pointer;transition:.15s}
+  .roast-item:hover{border-color:#EF9F27;background:#1a1a2e}
+  .roast-item.selected-a{border-color:#E24B4A;background:#1a0a0a}
+  .roast-item.selected-b{border-color:#378ADD;background:#0a0a1a}
+  .roast-id{font-size:.75rem;color:#aaa;flex:1}
+  .roast-time{font-size:.7rem;color:#555}
+  .roast-badge{font-size:.65rem;padding:2px 6px;border-radius:4px;font-weight:bold}
+  .badge-a{background:#E24B4A;color:#fff}
+  .badge-b{background:#378ADD;color:#fff}
+  .chart-wrap{position:relative;height:300px}
+  .legend{display:flex;gap:1rem;margin-bottom:.75rem;flex-wrap:wrap}
+  .legend-item{display:flex;align-items:center;gap:.4rem;font-size:.75rem;color:#aaa}
+  .legend-dot{width:10px;height:10px;border-radius:50%}
+  .events-grid{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+  .event-card{background:#111120;border-radius:8px;padding:.5rem .75rem;font-size:.75rem}
+  .event-name{color:#EF9F27;font-weight:bold;margin-bottom:.3rem}
+  .event-row{display:flex;justify-content:space-between;color:#aaa;margin-top:.2rem}
+  .event-row .label{color:#555}
+  .btn{padding:.5rem 1rem;border-radius:8px;border:1px solid #333;
+       background:#1a1a2e;color:#aaa;font-size:.8rem;cursor:pointer;margin-right:.5rem}
+  .btn:hover{border-color:#EF9F27;color:#EF9F27}
+  .btn.active{border-color:#EF9F27;color:#EF9F27;background:#1a1500}
+  .status{font-size:.7rem;color:#555;text-align:center;padding:.5rem}
+  .hint{font-size:.72rem;color:#444;margin-bottom:.75rem}
+  .stat-row{display:flex;gap:.5rem;margin-bottom:.75rem}
+  .stat{flex:1;background:#111120;border-radius:8px;padding:.5rem .75rem;text-align:center}
+  .stat .sv{font-size:1.3rem;font-weight:bold}
+  .stat .sl{font-size:.65rem;color:#555;margin-top:.2rem}
+  .bt-color{color:#E24B4A}.et-color{color:#378ADD}.ror-color{color:#EF9F27}
+  .no-data{text-align:center;color:#333;font-size:.85rem;padding:2rem}
+</style>
+</head>
+<body>
+<h1>☕ 咖啡烘焙歷史紀錄</h1>
+
+<div class="section">
+  <div class="section-title">選擇烘焙批次</div>
+  <div class="hint">點選一個批次查看，或選兩個批次進行疊圖比較（紅色 A / 藍色 B）</div>
+  <div class="roast-list" id="roast-list">
+    <div class="status">載入中...</div>
+  </div>
+</div>
+
+<div class="section" id="chart-section" style="display:none">
+  <div class="section-title">溫度曲線</div>
+  <div class="legend">
+    <div class="legend-item">
+      <div class="legend-dot" style="background:#E24B4A"></div>BT 豆溫 (A)
+    </div>
+    <div class="legend-item">
+      <div class="legend-dot" style="background:#378ADD"></div>BT 豆溫 (B)
+    </div>
+    <div class="legend-item">
+      <div class="legend-dot" style="background:#EF9F27"></div>ROR 升溫率 (A)
+    </div>
+    <div class="legend-item">
+      <div class="legend-dot" style="background:#6BB8FF"></div>ROR 升溫率 (B)
+    </div>
+  </div>
+  <div class="chart-wrap">
+    <canvas id="roast-chart"></canvas>
+  </div>
+</div>
+
+<div class="section" id="stats-section" style="display:none">
+  <div class="section-title">統計資料</div>
+  <div class="stat-row">
+    <div class="stat">
+      <div class="sv bt-color" id="stat-max-bt">--</div>
+      <div class="sl">最高豆溫 °C</div>
+    </div>
+    <div class="stat">
+      <div class="sv ror-color" id="stat-max-ror">--</div>
+      <div class="sl">最高 ROR °C/min</div>
+    </div>
+    <div class="stat">
+      <div class="sv" id="stat-duration">--</div>
+      <div class="sl">烘焙時長</div>
+    </div>
+  </div>
+</div>
+
+<div class="section" id="events-section" style="display:none">
+  <div class="section-title">事件標記</div>
+  <div class="events-grid" id="events-grid"></div>
+</div>
+
+<script>
+const SUPABASE_URL = 'https://gaqqklebpchhmrhjfikv.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdhcXFrbGVicGNoaG1yaGpmaWt2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NTQ2NjYsImV4cCI6MjA5NDIzMDY2Nn0.jV4o4IG2mJIyQqse1QK6S7NbkRRAgjPkmrjHiLKLOoM';
+
+const evLabels = {
+  CHARGE:'入豆', DRY_END:'脫水結束',
+  FC_START:'一爆開始', FC_END:'一爆結束',
+  SC_START:'二爆開始', DROP:'下豆'
+};
+
+let chart = null;
+let selectedA = null;
+let selectedB = null;
+let dataA = [], dataB = [];
+
+async function fetchAPI(path) {
+  const res = await fetch(SUPABASE_URL + path, {
+    headers: {
+      'apikey': SUPABASE_KEY,
+      'Authorization': 'Bearer ' + SUPABASE_KEY
+    }
+  });
+  return res.json();
+}
+
+// 取得所有烘焙批次清單
+async function loadRoastList() {
+  const data = await fetchAPI(
+    '/rest/v1/roast_logs?select=roast_id,elapsed,created_at' +
+    '&order=created_at.desc&limit=200'
+  );
+
+  // 依 roast_id 分組，取每批次最大 elapsed
+  const map = {};
+  data.forEach(row => {
+    if (!map[row.roast_id] || row.elapsed > map[row.roast_id].elapsed) {
+      map[row.roast_id] = row;
+    }
+  });
+
+  const list = Object.values(map).sort((a, b) =>
+    new Date(b.created_at) - new Date(a.created_at)
+  );
+
+  const el = document.getElementById('roast-list');
+  if (list.length === 0) {
+    el.innerHTML = '<div class="no-data">尚無烘焙紀錄</div>';
+    return;
+  }
+
+  el.innerHTML = list.map(r => {
+    const date = new Date(r.created_at);
+    const dateStr = date.toLocaleDateString('zh-TW') + ' ' +
+                    date.toLocaleTimeString('zh-TW', {hour:'2-digit', minute:'2-digit'});
+    const dur = fmtTime(r.elapsed);
+    return `<div class="roast-item" id="item-${r.roast_id}"
+              onclick="selectRoast('${r.roast_id}')">
+      <div class="roast-id">${dateStr}</div>
+      <div class="roast-time">時長 ${dur}</div>
+    </div>`;
+  }).join('');
+}
+
+function fmtTime(sec) {
+  return String(Math.floor(sec/60)).padStart(2,'0') + ':' +
+         String(sec % 60).padStart(2,'0');
+}
+
+// 點選批次
+async function selectRoast(roastId) {
+  const el = document.getElementById('item-' + roastId);
+
+  if (selectedA === roastId) {
+    // 取消選取 A
+    selectedA = null;
+    el.classList.remove('selected-a');
+    el.querySelector('.roast-badge')?.remove();
+    dataA = [];
+  } else if (selectedB === roastId) {
+    // 取消選取 B
+    selectedB = null;
+    el.classList.remove('selected-b');
+    el.querySelector('.roast-badge')?.remove();
+    dataB = [];
+  } else if (!selectedA) {
+    // 設為 A
+    selectedA = roastId;
+    el.classList.add('selected-a');
+    el.insertAdjacentHTML('afterbegin',
+      '<span class="roast-badge badge-a">A</span>');
+    dataA = await loadRoastData(roastId);
+  } else if (!selectedB) {
+    // 設為 B
+    selectedB = roastId;
+    el.classList.add('selected-b');
+    el.insertAdjacentHTML('afterbegin',
+      '<span class="roast-badge badge-b">B</span>');
+    dataB = await loadRoastData(roastId);
+  } else {
+    // 兩個都選了，替換 B
+    const oldB = document.getElementById('item-' + selectedB);
+    oldB.classList.remove('selected-b');
+    oldB.querySelector('.roast-badge')?.remove();
+    selectedB = roastId;
+    el.classList.add('selected-b');
+    el.insertAdjacentHTML('afterbegin',
+      '<span class="roast-badge badge-b">B</span>');
+    dataB = await loadRoastData(roastId);
+  }
+
+  renderChart();
+  renderStats();
+  renderEvents();
+}
+
+// 載入單一批次資料
+async function loadRoastData(roastId) {
+  return fetchAPI(
+    '/rest/v1/roast_logs?roast_id=eq.' + roastId +
+    '&order=elapsed.asc&limit=1000'
+  );
+}
+
+// 繪製曲線圖
+function renderChart() {
+  if (!selectedA && !selectedB) {
+    document.getElementById('chart-section').style.display = 'none';
+    return;
+  }
+  document.getElementById('chart-section').style.display = 'block';
+
+  const tempData = dataA.filter(r => !r.event);
+  const tempDataB = dataB.filter(r => !r.event);
+
+  const maxEl = Math.max(
+    tempData.length   ? tempData[tempData.length-1].elapsed   : 0,
+    tempDataB.length  ? tempDataB[tempDataB.length-1].elapsed : 0
+  );
+  const labels = Array.from({length: Math.ceil(maxEl/5)+1},
+                             (_,i) => fmtTime(i*5));
+
+  function toDataset(rows, field, step=5) {
+    const out = new Array(labels.length).fill(null);
+    rows.filter(r => !r.event).forEach(r => {
+      const idx = Math.round(r.elapsed / step);
+      if (idx < out.length) out[idx] = r[field];
+    });
+    return out;
+  }
+
+  const datasets = [];
+  if (selectedA) {
+    datasets.push({
+      label:'BT (A)', data: toDataset(dataA,'bt'),
+      borderColor:'#E24B4A', borderWidth:2,
+      pointRadius:0, tension:.3, yAxisID:'y'
+    });
+    datasets.push({
+      label:'ROR (A)', data: toDataset(dataA,'ror'),
+      borderColor:'#EF9F27', borderWidth:1.5,
+      pointRadius:0, tension:.3, yAxisID:'y2',
+      borderDash:[3,2]
+    });
+  }
+  if (selectedB) {
+    datasets.push({
+      label:'BT (B)', data: toDataset(dataB,'bt'),
+      borderColor:'#378ADD', borderWidth:2,
+      pointRadius:0, tension:.3, yAxisID:'y'
+    });
+    datasets.push({
+      label:'ROR (B)', data: toDataset(dataB,'ror'),
+      borderColor:'#6BB8FF', borderWidth:1.5,
+      pointRadius:0, tension:.3, yAxisID:'y2',
+      borderDash:[3,2]
+    });
+  }
+
+  const dark = true;
+  const gridColor = 'rgba(255,255,255,0.06)';
+  const tickColor = '#555';
+
+  if (chart) chart.destroy();
+  chart = new Chart(document.getElementById('roast-chart'), {
+    type: 'line',
+    data: { labels, datasets },
+    options: {
+      animation: false,
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode:'index', intersect:false },
+      plugins: {
+        legend: { display:false },
+        tooltip: { callbacks: {
+          label: c => `${c.dataset.label}: ${
+            c.parsed.y !== null ? c.parsed.y.toFixed(1) : '--'}`
+        }}
+      },
+      scales: {
+        x: {
+          grid:{ color:gridColor },
+          ticks:{ color:tickColor, maxTicksLimit:10, font:{size:10} }
+        },
+        y: {
+          min:50, max:250,
+          grid:{ color:gridColor },
+          ticks:{ color:'#E24B4A', font:{size:10} },
+          position:'left'
+        },
+        y2: {
+          min:0, max:30,
+          grid:{ display:false },
+          ticks:{ color:'#EF9F27', font:{size:10} },
+          position:'right'
+        }
+      }
+    }
+  });
+}
+
+// 統計資料
+function renderStats() {
+  if (!selectedA) {
+    document.getElementById('stats-section').style.display = 'none';
+    return;
+  }
+  document.getElementById('stats-section').style.display = 'block';
+
+  const rows = dataA.filter(r => !r.event);
+  const maxBT  = Math.max(...rows.map(r => r.bt  || 0));
+  const maxROR = Math.max(...rows.map(r => r.ror || 0));
+  const dur    = rows.length ? rows[rows.length-1].elapsed : 0;
+
+  document.getElementById('stat-max-bt').textContent  = maxBT.toFixed(1);
+  document.getElementById('stat-max-ror').textContent = maxROR.toFixed(1);
+  document.getElementById('stat-duration').textContent = fmtTime(dur);
+}
+
+// 事件標記
+function renderEvents() {
+  if (!selectedA && !selectedB) {
+    document.getElementById('events-section').style.display = 'none';
+    return;
+  }
+  document.getElementById('events-section').style.display = 'block';
+
+  const eventsA = dataA.filter(r => r.event);
+  const eventsB = dataB.filter(r => r.event);
+
+  const allNames = [...new Set([
+    ...eventsA.map(r => r.event),
+    ...eventsB.map(r => r.event)
+  ])];
+
+  const order = ['CHARGE','DRY_END','FC_START','FC_END','SC_START','DROP'];
+  allNames.sort((a,b) => order.indexOf(a) - order.indexOf(b));
+
+  const html = allNames.map(name => {
+    const a = eventsA.find(r => r.event === name);
+    const b = eventsB.find(r => r.event === name);
+    return `<div class="event-card">
+      <div class="event-name">${evLabels[name] || name}</div>
+      ${a ? `<div class="event-row">
+        <span class="label" style="color:#E24B4A">A</span>
+        <span>${fmtTime(a.elapsed)} / ${a.bt.toFixed(1)}°C</span>
+      </div>` : ''}
+      ${b ? `<div class="event-row">
+        <span class="label" style="color:#378ADD">B</span>
+        <span>${fmtTime(b.elapsed)} / ${b.bt.toFixed(1)}°C</span>
+      </div>` : ''}
+    </div>`;
+  }).join('');
+
+  document.getElementById('events-grid').innerHTML =
+    html || '<div class="no-data">無事件標記</div>';
+}
+
+loadRoastList();
+</script>
+</body>
+</html>
